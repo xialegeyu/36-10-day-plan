@@ -12,13 +12,12 @@ const getAIClient = () => {
   return new GoogleGenAI({ apiKey });
 };
 
-export const generateDailyPlan = async (goal: string, metric: string): Promise<string[]> => {
+export const generateDailyPlan = async (goal: string): Promise<string[]> => {
   const ai = getAIClient();
   if (!ai) throw new Error("API Key not configured");
 
   const prompt = `
     I have a 10-day sprint goal: "${goal}".
-    ${metric ? `The measurable outcome is: "${metric}".` : ''}
     
     Please generate a specific, logical day-by-day action plan (10 days) to achieve this.
     Return ONLY a JSON object with a "days" array containing exactly 10 strings.
@@ -58,6 +57,34 @@ export const generateDailyPlan = async (goal: string, metric: string): Promise<s
     return Array(10).fill("");
   } catch (error) {
     console.error("Gemini API Error:", error);
+    throw error;
+  }
+};
+
+export const generateThemeImage = async (goal: string): Promise<string | null> => {
+  const ai = getAIClient();
+  if (!ai) throw new Error("API Key not configured");
+
+  try {
+    const response = await ai.models.generateContent({
+      model: 'gemini-2.5-flash-image',
+      contents: {
+        parts: [
+            { text: `Generate a very simple, flat, minimalist vector icon representing the goal: "${goal}". Use thick lines, flat colors, no shading, and no 3D effects. The design must be extremely simple and clear like a standard emoji. White background.` }
+        ]
+      },
+    });
+
+    if (response.candidates?.[0]?.content?.parts) {
+        for (const part of response.candidates[0].content.parts) {
+            if (part.inlineData && part.inlineData.data) {
+                return `data:${part.inlineData.mimeType};base64,${part.inlineData.data}`;
+            }
+        }
+    }
+    return null;
+  } catch (error) {
+    console.error("Gemini Image Gen Error:", error);
     throw error;
   }
 };

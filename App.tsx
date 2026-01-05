@@ -1,13 +1,54 @@
+
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { AppState, Period } from './types';
-import { generateDailyPlan } from './services/geminiService';
+import { AppState, Period, DayPlan, Language } from './types';
+import { generateThemeImage } from './services/geminiService';
 import PeriodRow from './components/PeriodRow';
+import { CalendarView } from './components/CalendarView';
 import { Button } from './components/Button';
-import { Calendar as CalendarIcon, Save, RotateCcw, ArrowDown } from 'lucide-react';
+import { Calendar as CalendarIcon, Save, RotateCcw, ArrowDown, X, LayoutGrid, List, Globe, Check } from 'lucide-react';
 
 const TOTAL_PERIODS = 36;
 const DAYS_PER_PERIOD = 10;
 const STORAGE_KEY = '360_day_planner_v1';
+
+const translations = {
+  en: {
+    title: "360-Day Planner",
+    beta: "Beta",
+    startDate: "Plan Start Date",
+    reset: "Reset Plan",
+    savePlan: "Save Plan",
+    planSaved: "Plan Saved",
+    jumpToToday: "Jump to Today",
+    saved: "Saved",
+    roadmapTitle: "Your 360-Day Roadmap",
+    planned: "Planned",
+    footer: "360-Day Planner • Focus on 10 days at a time.",
+    alertGoalFirst: "Please enter a goal first.",
+    alertApiKey: "API Key is missing. Feature disabled.",
+    alertGenError: "Failed to generate emoji.",
+    confirmClear: "Are you sure you want to clear the daily tasks for this period?",
+    confirmReset: "Are you sure you want to clear all data? This cannot be undone.",
+  },
+  zh: {
+    title: "360天计划",
+    beta: "测试版",
+    startDate: "计划开始日期",
+    reset: "重置计划",
+    savePlan: "保存计划",
+    planSaved: "计划已保存",
+    jumpToToday: "回到今天",
+    saved: "已保存",
+    roadmapTitle: "您的360天路线图",
+    planned: "已规划",
+    footer: "360天计划 • 专注当下的10天",
+    alertGoalFirst: "请先输入目标。",
+    alertApiKey: "缺少API密钥。功能已禁用。",
+    alertGenError: "生成表情失败。",
+    confirmClear: "您确定要清空此时段的每日任务吗？",
+    confirmReset: "您确定要清空所有数据吗？此操作无法撤销。",
+  }
+};
 
 const getInitialState = (): AppState => {
   const stored = localStorage.getItem(STORAGE_KEY);
@@ -15,18 +56,39 @@ const getInitialState = (): AppState => {
     const parsed = JSON.parse(stored);
     
     // Migration: ensure structure is correct for existing users
-    const periods = (parsed.periods || []).map((p: any) => ({
-      ...p,
-      metric: p.metric || ''
-    }));
+    const periods = (parsed.periods || []).map((p: any) => {
+        // Handle migration from string[] to DayPlan[]
+        let migratedDays: DayPlan[] = [];
+        if (Array.isArray(p.days)) {
+            migratedDays = p.days.map((d: any) => {
+                if (typeof d === 'string') {
+                    return { text: d, completed: false };
+                }
+                return d;
+            });
+        } else {
+            migratedDays = Array(DAYS_PER_PERIOD).fill({ text: '', completed: false });
+        }
+
+        // Ensure exactly 10 days
+        if (migratedDays.length < DAYS_PER_PERIOD) {
+             const fillCount = DAYS_PER_PERIOD - migratedDays.length;
+             migratedDays = [...migratedDays, ...Array(fillCount).fill({ text: '', completed: false })];
+        }
+
+        return {
+            ...p,
+            themeImage: p.themeImage || undefined,
+            days: migratedDays
+        };
+    });
 
     return {
       startDate: parsed.startDate || new Date().toISOString().split('T')[0],
       periods: periods.length === 36 ? periods : Array.from({ length: TOTAL_PERIODS }, (_, i) => ({
         id: i + 1,
         goal: '',
-        metric: '',
-        days: Array(DAYS_PER_PERIOD).fill('')
+        days: Array(DAYS_PER_PERIOD).fill({ text: '', completed: false })
       }))
     };
   }
@@ -39,16 +101,20 @@ const getInitialState = (): AppState => {
     periods: Array.from({ length: TOTAL_PERIODS }, (_, i) => ({
       id: i + 1,
       goal: '',
-      metric: '',
-      days: Array(DAYS_PER_PERIOD).fill('')
+      days: Array(DAYS_PER_PERIOD).fill({ text: '', completed: false })
     }))
   };
 };
 
 export default function App() {
   const [state, setState] = useState<AppState>(getInitialState);
-  const [generatingPeriodId, setGeneratingPeriodId] = useState<number | null>(null);
+  const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
+  const [language, setLanguage] = useState<Language>('en');
+  const [generatingImageId, setGeneratingImageId] = useState<number | null>(null);
   const [showSavedMsg, setShowSavedMsg] = useState(false);
+  const [viewingImage, setViewingImage] = useState<string | null>(null);
+
+  const t = translations[language];
 
   // Persistence
   useEffect(() => {
@@ -66,17 +132,15 @@ export default function App() {
     setShowSavedMsg(true);
   }, []);
 
+  const handleManualSave = () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    setShowSavedMsg(true);
+  };
+
   const handleGoalChange = useCallback((id: number, newGoal: string) => {
     setState(prev => ({
       ...prev,
       periods: prev.periods.map(p => p.id === id ? { ...p, goal: newGoal } : p)
-    }));
-  }, []);
-
-  const handleMetricChange = useCallback((id: number, newMetric: string) => {
-    setState(prev => ({
-      ...prev,
-      periods: prev.periods.map(p => p.id === id ? { ...p, metric: newMetric } : p)
     }));
   }, []);
 
@@ -85,48 +149,67 @@ export default function App() {
       ...prev,
       periods: prev.periods.map(p => 
         p.id === id 
-          ? { ...p, days: p.days.map((d, i) => i === dayIndex ? text : d) } 
+          ? { ...p, days: p.days.map((d, i) => i === dayIndex ? { ...d, text } : d) } 
           : p
       )
     }));
   }, []);
 
-  const handleGenerateDailyPlan = async (periodId: number) => {
+  const handleDayToggle = useCallback((id: number, dayIndex: number) => {
+    setState(prev => ({
+      ...prev,
+      periods: prev.periods.map(p => 
+        p.id === id 
+          ? { ...p, days: p.days.map((d, i) => i === dayIndex ? { ...d, completed: !d.completed } : d) } 
+          : p
+      )
+    }));
+  }, []);
+
+  const handleGenerateThemeImage = async (periodId: number) => {
     const period = state.periods.find(p => p.id === periodId);
     if (!period || !period.goal.trim()) {
-      alert("Please enter a goal for this period first.");
+      alert(t.alertGoalFirst);
       return;
     }
-    
+
     if(!process.env.API_KEY) {
-        alert("API Key is missing in the environment. This feature is disabled.");
+        alert(t.alertApiKey);
         return;
     }
 
-    setGeneratingPeriodId(periodId);
+    setGeneratingImageId(periodId);
     try {
-      const dailyTasks = await generateDailyPlan(period.goal, period.metric);
-      
-      setState(prev => ({
-        ...prev,
-        periods: prev.periods.map(p => {
-          if (p.id !== periodId) return p;
-          
-          // Merge logic: only fill empty days to respect user edits? 
-          // Or overwrite? Given the button is explicit "Auto-fill", overwrite seems acceptable or we fill empties.
-          // Let's fill all to provide a complete plan, user can edit later.
-          return { ...p, days: dailyTasks };
-        })
-      }));
+      const imageData = await generateThemeImage(period.goal);
+      if (imageData) {
+        setState(prev => ({
+            ...prev,
+            periods: prev.periods.map(p => p.id === periodId ? { ...p, themeImage: imageData } : p)
+        }));
+      }
     } catch (error) {
-      alert("Failed to generate plan. Please try again.");
+      console.error(error);
+      alert(t.alertGenError);
     } finally {
-      setGeneratingPeriodId(null);
+      setGeneratingImageId(null);
     }
   };
 
+  const handleClearDailyPlan = useCallback((periodId: number) => {
+    if (confirm(t.confirmClear)) {
+      setState(prev => ({
+        ...prev,
+        periods: prev.periods.map(p => 
+          p.id === periodId 
+            ? { ...p, days: Array(DAYS_PER_PERIOD).fill({ text: '', completed: false }) } 
+            : p
+        )
+      }));
+    }
+  }, [t.confirmClear]);
+
   const handleClearData = () => {
-    if (confirm("Are you sure you want to clear all data? This cannot be undone.")) {
+    if (confirm(t.confirmReset)) {
       localStorage.removeItem(STORAGE_KEY);
       // Reset to default state
       const today = new Date().toISOString().split('T')[0];
@@ -135,8 +218,7 @@ export default function App() {
         periods: Array.from({ length: TOTAL_PERIODS }, (_, i) => ({
             id: i + 1,
             goal: '',
-            metric: '',
-            days: Array(DAYS_PER_PERIOD).fill('')
+            days: Array(DAYS_PER_PERIOD).fill({ text: '', completed: false })
         }))
       });
     }
@@ -156,10 +238,32 @@ export default function App() {
         currentPeriodId = Math.min(Math.ceil(diffDays / 10), 36);
     }
 
-    const element = document.getElementById(`period-${currentPeriodId}`);
-    if (element) {
-        element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    // Switch to list view if not already
+    if (viewMode !== 'list') {
+        setViewMode('list');
+        // Need a timeout to allow render before scrolling
+        setTimeout(() => {
+             const element = document.getElementById(`period-${currentPeriodId}`);
+            if (element) {
+                element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+        }, 100);
+    } else {
+        const element = document.getElementById(`period-${currentPeriodId}`);
+        if (element) {
+            element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
     }
+  };
+  
+  const handleCalendarPeriodClick = (id: number) => {
+      setViewMode('list');
+      setTimeout(() => {
+        const element = document.getElementById(`period-${id}`);
+        if (element) {
+            element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }, 100);
   };
 
   // Helper to calculate start date for a specific period row
@@ -167,6 +271,10 @@ export default function App() {
     const d = new Date(globalStart);
     d.setDate(d.getDate() + (periodIndex * DAYS_PER_PERIOD));
     return d;
+  }, []);
+
+  const handleImageClick = useCallback((img: string) => {
+    setViewingImage(img);
   }, []);
 
   // Determine current active period for highlighting
@@ -194,13 +302,41 @@ export default function App() {
                 <div className="bg-brand-600 text-white p-1.5 rounded-lg">
                     <CalendarIcon size={20} />
                 </div>
-                <h1 className="text-xl font-bold text-slate-900 hidden sm:block">360-Day Planner</h1>
-                <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-brand-50 text-brand-700 border border-brand-200 ml-2">Beta</span>
+                <h1 className="text-xl font-bold text-slate-900 hidden sm:block">{t.title}</h1>
+                <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-brand-50 text-brand-700 border border-brand-200 ml-2">{t.beta}</span>
             </div>
             
             <div className="flex items-center gap-2 md:gap-4">
-                <div className="hidden md:flex flex-col items-end mr-4">
-                    <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Plan Start Date</span>
+                {/* Language Toggler */}
+                <button
+                    onClick={() => setLanguage(l => l === 'en' ? 'zh' : 'en')}
+                    className="p-2 rounded-md text-slate-500 hover:text-brand-600 hover:bg-slate-100 transition-colors flex items-center gap-1"
+                    title={language === 'en' ? "Switch to Chinese" : "Switch to English"}
+                >
+                    <Globe size={18} />
+                    <span className="text-xs font-semibold">{language === 'en' ? 'EN' : '中'}</span>
+                </button>
+
+                {/* View Toggler */}
+                <div className="flex bg-slate-100 p-1 rounded-lg">
+                    <button 
+                        onClick={() => setViewMode('list')}
+                        className={`p-1.5 rounded-md transition-all ${viewMode === 'list' ? 'bg-white text-brand-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+                        title="List View"
+                    >
+                        <List size={18} />
+                    </button>
+                    <button 
+                        onClick={() => setViewMode('calendar')}
+                        className={`p-1.5 rounded-md transition-all ${viewMode === 'calendar' ? 'bg-white text-brand-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+                        title="Calendar View"
+                    >
+                        <LayoutGrid size={18} />
+                    </button>
+                </div>
+
+                <div className="hidden md:flex flex-col items-end">
+                    <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">{t.startDate}</span>
                     <input 
                         type="date" 
                         value={state.startDate}
@@ -209,45 +345,55 @@ export default function App() {
                     />
                 </div>
                  
+                 {/* Save Button */}
+                <Button 
+                    onClick={handleManualSave}
+                    className="hidden md:flex bg-brand-600 text-white hover:bg-brand-700 border-transparent shadow-sm"
+                    icon={<Save size={16} />}
+                >
+                    {t.savePlan}
+                </Button>
+                
+                {/* Mobile Save Icon */}
+                <button 
+                    onClick={handleManualSave}
+                    className="md:hidden p-2 text-brand-600 bg-brand-50 rounded-full hover:bg-brand-100 transition-colors"
+                    title={t.savePlan}
+                >
+                    <Save size={20} />
+                </button>
+
                  <Button 
                     variant="ghost"
                     onClick={handleClearData} 
-                    className="text-red-500 hover:text-red-700 hover:bg-red-50"
-                    title="Reset Plan"
+                    className="text-red-500 hover:text-red-700 hover:bg-red-50 px-2"
+                    title={t.reset}
                  >
-                    <RotateCcw size={16} />
+                    <RotateCcw size={18} />
                  </Button>
 
                  <Button 
                     variant="ghost" 
                     onClick={scrollToCurrentPeriod} 
-                    title="Jump to Today"
-                    className="md:hidden"
+                    title={t.jumpToToday}
+                    className="md:hidden px-2"
                  >
-                    <ArrowDown size={18} />
+                    <ArrowDown size={20} />
                  </Button>
 
                  <Button 
                     variant="ghost" 
                     onClick={scrollToCurrentPeriod} 
-                    className="hidden md:inline-flex text-xs"
+                    className="hidden md:inline-flex text-xs px-3"
                  >
-                    Jump to Today
+                    {t.jumpToToday}
                  </Button>
-
-                 <div className="h-6 w-px bg-slate-200 mx-1 hidden md:block"></div>
-
-                 {showSavedMsg && (
-                    <span className="text-xs text-green-600 font-medium animate-pulse flex items-center mr-2">
-                        <Save size={12} className="mr-1"/> Saved
-                    </span>
-                 )}
             </div>
         </div>
         
         {/* Mobile Date Picker */}
         <div className="md:hidden border-t border-slate-100 px-4 py-2 bg-slate-50 flex justify-between items-center">
-             <span className="text-xs font-semibold text-slate-500">Start Date:</span>
+             <span className="text-xs font-semibold text-slate-500">{t.startDate}:</span>
              <input 
                 type="date" 
                 value={state.startDate}
@@ -257,40 +403,83 @@ export default function App() {
         </div>
       </header>
 
+      {/* Save Confirmation Toast */}
+      {showSavedMsg && (
+        <div className="fixed top-20 right-4 md:right-8 bg-slate-900/90 text-white px-4 py-2.5 rounded-lg shadow-xl flex items-center animate-in fade-in slide-in-from-top-2 z-50 transition-all">
+            <Check size={16} className="text-green-400 mr-2"/>
+            <span className="text-sm font-medium">{t.planSaved}</span>
+        </div>
+      )}
+
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
         
-        {/* The 360 Grid */}
+        {/* The 360 Grid / Calendar */}
         <section>
             <div className="flex items-center justify-between mb-4">
-                <h2 className="text-lg font-semibold text-slate-800">Your 360-Day Roadmap</h2>
+                <h2 className="text-lg font-semibold text-slate-800">{t.roadmapTitle}</h2>
                 <div className="text-sm text-slate-500">
-                    <span className="font-bold text-brand-600">{(state.periods.filter(p => p.goal.trim()).length / 36 * 100).toFixed(0)}%</span> Planned
+                    <span className="font-bold text-brand-600">{(state.periods.filter(p => p.goal.trim()).length / 36 * 100).toFixed(0)}%</span> {t.planned}
                 </div>
             </div>
 
-            <div className="space-y-4">
-                {state.periods.map((period, index) => (
-                    <div id={`period-${period.id}`} key={period.id}>
-                        <PeriodRow 
-                            period={period}
-                            startDate={getPeriodStartDate(state.startDate, index)}
-                            onGoalChange={handleGoalChange}
-                            onMetricChange={handleMetricChange}
-                            onDayLogChange={handleDayLogChange}
-                            onAutoFill={handleGenerateDailyPlan}
-                            isGenerating={generatingPeriodId === period.id}
-                            isActive={currentPeriodId === period.id}
-                        />
-                    </div>
-                ))}
-            </div>
+            {viewMode === 'list' ? (
+                <div className="space-y-4 animate-in fade-in slide-in-from-bottom-2 duration-300">
+                    {state.periods.map((period, index) => (
+                        <div id={`period-${period.id}`} key={period.id}>
+                            <PeriodRow 
+                                period={period}
+                                startDate={getPeriodStartDate(state.startDate, index)}
+                                onGoalChange={handleGoalChange}
+                                onDayLogChange={handleDayLogChange}
+                                onDayToggle={handleDayToggle}
+                                onGenerateImage={handleGenerateThemeImage}
+                                onClear={handleClearDailyPlan}
+                                onImageClick={handleImageClick}
+                                isGeneratingImage={generatingImageId === period.id}
+                                isActive={currentPeriodId === period.id}
+                                language={language}
+                            />
+                        </div>
+                    ))}
+                </div>
+            ) : (
+                <CalendarView 
+                    startDate={state.startDate} 
+                    periods={state.periods} 
+                    onPeriodClick={handleCalendarPeriodClick}
+                    language={language}
+                />
+            )}
         </section>
       </main>
       
       {/* Footer */}
       <footer className="border-t border-slate-200 bg-slate-50 py-8 mt-12 text-center text-slate-500 text-sm">
-        <p>360-Day Planner &bull; Focus on 10 days at a time.</p>
+        <p>{t.footer}</p>
       </footer>
+
+      {/* Image Preview Modal */}
+      {viewingImage && (
+        <div 
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm transition-opacity"
+            onClick={() => setViewingImage(null)}
+        >
+            <div 
+                className="relative bg-white rounded-2xl shadow-2xl max-w-sm w-full p-2 animate-in fade-in zoom-in duration-200"
+                onClick={(e) => e.stopPropagation()}
+            >
+                <button 
+                    onClick={() => setViewingImage(null)}
+                    className="absolute -top-3 -right-3 bg-white text-slate-500 hover:text-red-500 hover:bg-red-50 rounded-full p-1.5 shadow-md border border-slate-100 transition-colors"
+                >
+                    <X size={20} />
+                </button>
+                <div className="aspect-square w-full bg-slate-50 rounded-xl overflow-hidden flex items-center justify-center">
+                    <img src={viewingImage} alt="Goal Theme" className="w-full h-full object-contain" />
+                </div>
+            </div>
+        </div>
+      )}
     </div>
   );
 }

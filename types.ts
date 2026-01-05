@@ -1,8 +1,14 @@
+
+export interface DayPlan {
+  text: string;
+  completed: boolean;
+}
+
 export interface Period {
   id: number;
   goal: string;
-  metric: string; // Specific measurable criteria
-  days: string[]; // Array of 10 strings for daily logs
+  days: DayPlan[]; // Array of 10 days with text and status
+  themeImage?: string; // Base64 string for the generated emoji/icon
 }
 
 export interface AppState {
@@ -13,3 +19,5 @@ export interface AppState {
 export interface AIDailyPlanResponse {
   days: string[];
 }
+
+export type Language = 'en' | 'zh';

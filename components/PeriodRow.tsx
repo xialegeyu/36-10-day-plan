@@ -1,124 +1,149 @@
+
 import React, { memo } from 'react';
-import { Period } from '../types';
-import { Calendar, Target, Ruler, Sparkles } from 'lucide-react';
+import { Period, Language } from '../types';
+import { Trash2, Check, Loader2 } from 'lucide-react';
 import { Button } from './Button';
 
 interface PeriodRowProps {
   period: Period;
   startDate: Date;
   onGoalChange: (id: number, newGoal: string) => void;
-  onMetricChange: (id: number, newMetric: string) => void;
   onDayLogChange: (id: number, dayIndex: number, text: string) => void;
-  onAutoFill: (id: number) => void;
-  isGenerating: boolean;
+  onDayToggle: (id: number, dayIndex: number) => void;
+  onGenerateImage: (id: number) => void;
+  onClear: (id: number) => void;
+  onImageClick: (img: string) => void;
+  isGeneratingImage: boolean;
   isActive: boolean;
+  language: Language;
 }
+
+const translations = {
+  en: {
+    placeholder: "What do you want to achieve?",
+    create: "Create",
+    clear: "Clear",
+    dayPrefix: "D",
+    daySuffix: ""
+  },
+  zh: {
+    placeholder: "您想要实现什么目标？",
+    create: "生成",
+    clear: "清空",
+    dayPrefix: "",
+    daySuffix: "日"
+  }
+};
 
 const PeriodRow: React.FC<PeriodRowProps> = ({ 
   period, 
   startDate, 
   onGoalChange, 
-  onMetricChange,
   onDayLogChange,
-  onAutoFill,
-  isGenerating,
-  isActive
+  onDayToggle,
+  onGenerateImage,
+  onClear,
+  onImageClick,
+  isGeneratingImage,
+  isActive,
+  language
 }) => {
+  const t = translations[language];
+
   // Calculate end date for this period (start + 9 days)
   const endDate = new Date(startDate);
   endDate.setDate(startDate.getDate() + 9);
 
-  const formatDate = (d: Date) => {
-    return new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }).format(d);
-  };
+  const hasContent = period.days.some(day => day.text.trim().length > 0);
 
   return (
     <div className={`group relative bg-white border border-slate-200 rounded-lg shadow-sm mb-4 overflow-hidden transition-all duration-300 ${isActive ? 'ring-2 ring-brand-500 shadow-md' : 'hover:shadow-md'}`}>
       
-      {/* Header / Summary Strip */}
-      <div className="flex flex-col lg:flex-row items-stretch border-b border-slate-100 bg-slate-50/50">
+      {/* Header / Summary Strip - Single simplified row */}
+      <div className="flex items-center bg-white p-3 gap-3">
         
-        {/* Period Info */}
-        <div className="flex items-center p-3 w-full lg:w-48 flex-shrink-0 border-b lg:border-b-0 lg:border-r border-slate-200 bg-slate-100/50 text-slate-600">
-            <div className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold mr-3 ${isActive ? 'bg-brand-600 text-white' : 'bg-slate-200 text-slate-600'}`}>
-                {period.id}
-            </div>
-            <div className="flex flex-col text-xs">
-                <span className="font-semibold text-slate-700">Period {period.id}</span>
-                <span className="text-slate-500 flex items-center gap-1">
-                    <Calendar size={10} />
-                    {formatDate(startDate)} - {formatDate(endDate)}
-                </span>
+        {/* Period Info (Circle) - Acts as the icon for the row */}
+        <div className="flex-shrink-0">
+            <div 
+                onClick={() => period.themeImage && onImageClick(period.themeImage)}
+                className={`w-9 h-9 rounded-full flex items-center justify-center text-sm font-bold overflow-hidden shadow-sm border border-slate-200 transition-transform ${period.themeImage ? 'cursor-pointer hover:scale-110 hover:shadow-md' : ''} ${isActive && !period.themeImage ? 'bg-brand-600 text-white' : 'bg-slate-100 text-slate-500'}`}
+            >
+                {isGeneratingImage ? (
+                   <Loader2 size={16} className="animate-spin text-slate-500" />
+                ) : period.themeImage ? (
+                    <img src={period.themeImage} alt="Goal Emoji" className="w-full h-full object-cover" />
+                ) : (
+                    period.id
+                )}
             </div>
         </div>
 
-        {/* Inputs Container */}
-        <div className="flex-grow flex flex-col sm:flex-row divide-y sm:divide-y-0 sm:divide-x divide-slate-100">
-            
-            {/* Goal Input */}
-            <div className="flex-grow p-2 md:p-3 flex items-center">
-                <Target className="text-brand-500 mr-2 flex-shrink-0" size={18} />
-                <div className="flex-grow">
-                    <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-0.5">Objective</label>
-                    <input 
-                        type="text" 
-                        value={period.goal}
-                        onChange={(e) => onGoalChange(period.id, e.target.value)}
-                        placeholder="What do you want to achieve?"
-                        className="w-full bg-transparent border-none focus:ring-0 text-slate-800 placeholder-slate-400 text-sm font-medium p-0"
-                    />
-                </div>
-            </div>
-
-            {/* Metric Input */}
-            <div className="w-full sm:w-1/3 lg:w-1/4 p-2 md:p-3 flex items-center bg-slate-50/30">
-                <Ruler className="text-slate-400 mr-2 flex-shrink-0" size={16} />
-                 <div className="flex-grow">
-                    <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-0.5">Measurable Metric</label>
-                    <input 
-                        type="text" 
-                        value={period.metric}
-                        onChange={(e) => onMetricChange(period.id, e.target.value)}
-                        placeholder="e.g. 5kg, 10 pages..."
-                        className="w-full bg-transparent border-none focus:ring-0 text-slate-600 placeholder-slate-400 text-sm p-0"
-                    />
-                </div>
-            </div>
-
-            {/* Auto-fill Action */}
-             <div className="p-2 flex items-center justify-center bg-slate-100/30 sm:w-14">
-                <Button 
-                    variant="ghost" 
-                    className={`p-2 h-auto text-brand-600 hover:text-brand-700 hover:bg-brand-50 ${!period.goal ? 'opacity-50 cursor-not-allowed' : ''}`}
-                    onClick={() => onAutoFill(period.id)}
-                    isLoading={isGenerating}
-                    disabled={!period.goal || isGenerating}
-                    title="Auto-fill daily plan with AI"
+        {/* Goal Input Area */}
+        <div className="flex-grow flex items-center relative">
+            <input 
+                type="text" 
+                value={period.goal}
+                onChange={(e) => onGoalChange(period.id, e.target.value)}
+                placeholder={t.placeholder}
+                className="w-full bg-transparent border-none focus:ring-0 text-slate-800 placeholder-slate-400 text-base font-medium p-0 pr-20"
+            />
+             {/* Create Button - Inline */}
+             {period.goal && (
+                 <button 
+                    onClick={() => onGenerateImage(period.id)}
+                    disabled={isGeneratingImage}
+                    className="absolute right-0 top-1/2 -translate-y-1/2 p-1.5 rounded-md text-xs font-medium transition-colors bg-brand-50 text-brand-700 hover:bg-brand-100"
+                    title="Confirm & Generate Icon"
                 >
-                    {!isGenerating && <Sparkles size={16} />}
+                    {isGeneratingImage ? <Loader2 size={14} className="animate-spin" /> : <span className="flex items-center gap-1">{t.create} <Check size={12}/></span>}
+                </button>
+             )}
+        </div>
+
+        {/* Actions: Clear */}
+         {hasContent && (
+            <div className="flex-shrink-0 border-l border-slate-100 pl-3">
+                <Button
+                    variant="ghost"
+                    className="h-8 w-8 p-0 rounded-full hover:bg-red-50 text-slate-400 hover:text-red-500"
+                    onClick={() => onClear(period.id)}
+                    title={t.clear}
+                >
+                    <Trash2 size={16} />
                 </Button>
             </div>
+         )}
 
-        </div>
       </div>
 
       {/* Days Grid - Scrollable on mobile */}
-      <div className="overflow-x-auto custom-scrollbar">
+      <div className="overflow-x-auto custom-scrollbar border-t border-slate-50">
         <div className="flex min-w-[800px] divide-x divide-slate-100">
-            {period.days.map((log, index) => {
+            {period.days.map((dayPlan, index) => {
                 const dayDate = new Date(startDate);
                 dayDate.setDate(startDate.getDate() + index);
                 const isToday = new Date().toDateString() === dayDate.toDateString();
 
                 return (
                     <div key={index} className={`flex-1 min-w-[80px] flex flex-col ${isToday ? 'bg-blue-50/30' : ''}`}>
-                        <div className="px-2 py-1.5 text-[10px] uppercase font-bold text-slate-400 border-b border-slate-50 text-center bg-white sticky top-0">
-                            Day {index + 1} <span className="font-normal opacity-50 ml-1">{dayDate.getDate()}</span>
+                        <div className="px-2 py-1.5 flex items-center justify-between border-b border-slate-50 bg-white sticky top-0 z-10">
+                            <div className="text-[10px] uppercase font-bold text-slate-400">
+                                {t.dayPrefix}{index + 1}{t.daySuffix} <span className="font-normal opacity-50 ml-1">{dayDate.getDate()}</span>
+                            </div>
+                            <input 
+                                type="checkbox"
+                                checked={dayPlan.completed}
+                                onChange={() => onDayToggle(period.id, index)}
+                                className="h-3.5 w-3.5 rounded border-slate-300 text-brand-600 focus:ring-brand-500 cursor-pointer"
+                            />
                         </div>
                         <textarea
-                            value={log}
+                            value={dayPlan.text}
                             onChange={(e) => onDayLogChange(period.id, index, e.target.value)}
-                            className={`w-full h-24 p-2 text-xs resize-none border-none focus:ring-inset focus:ring-2 focus:ring-brand-500/50 bg-transparent ${isToday ? 'text-brand-900' : 'text-slate-600'}`}
+                            className={`w-full h-24 p-2 text-xs resize-none border-none focus:ring-inset focus:ring-2 focus:ring-brand-500/50 bg-transparent transition-all
+                                ${isToday ? 'text-brand-900' : 'text-slate-600'}
+                                ${dayPlan.completed ? 'line-through opacity-50 text-slate-400' : ''}
+                            `}
                             placeholder="..."
                         />
                     </div>
